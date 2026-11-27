@@ -5,3 +5,4 @@
 - [x] Desligar a coleta automática das músicas da Arielly Dara que não pertencem à Lado Sul, preservando campanhas, histórico e músicas permitidas.
 - [x] Restringir a leitura anônima de `raw_chart_daily`, preservando os gráficos do portal pelo acesso validado da campanha.
 - [x] Vincular coletas de Campanha ao Catálogo pela mesma faixa Spotify, atualizando telemetria e agenda sem recalcular a baseline.
+- [ ] Preparar fechamento histórico estimado por música/playlist, preservando a baseline de 11/07/2026; período aguarda confirmação (122 ou 128 dias).
