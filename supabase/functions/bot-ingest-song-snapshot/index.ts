@@ -408,8 +408,66 @@ Deno.serve(async (req) => {
     }
   }
 
+  // 5) Uma coleta de Deal/Campanha também alimenta o Catálogo quando a mesma
+  // faixa Spotify está cadastrada lá. A baseline permanece a primeira fotografia
+  // do Catálogo; esta captura entra apenas como a mais recente.
+  let catalogTrackSynced = false;
+  if (!isCatalogMode && effectiveCatalogTrackId) {
+    try {
+      const { data: catalogTrack } = await supabase
+        .from("catalog_tracks")
+        .select("id, auto_collect_interval_minutes")
+        .eq("id", effectiveCatalogTrackId)
+        .eq("status", "active")
+        .maybeSingle();
+      if (catalogTrack) {
+        const capturedAt = snap.captured_at ?? new Date().toISOString();
+        const capturedMs = new Date(capturedAt).getTime();
+        const intervalMin = Math.max(Number((catalogTrack as any).auto_collect_interval_minutes ?? 2880), 5);
+        const catalogNextAt = new Date(capturedMs + intervalMin * 60_000).toISOString();
+        const { error: trackErr } = await supabase
+          .from("catalog_tracks")
+          .update({
+            last_auto_collect_at: capturedAt,
+            next_auto_collect_at: catalogNextAt,
+          })
+          .eq("id", effectiveCatalogTrackId);
+        if (trackErr) throw trackErr;
+        catalogTrackSynced = true;
+
+        // Se já existia uma coleta periódica pendente, esta fotografia a conclui;
+        // o trigger oficial aplica a mesma agenda calculada acima. Coletas
+        // post_placement/manual_test continuam independentes.
+        const { data: pendingPeriodic } = await supabase
+          .from("catalog_snapshot_queue")
+          .select("id")
+          .eq("catalog_track_id", effectiveCatalogTrackId)
+          .eq("status", "pending")
+          .eq("reason", "periodic")
+          .order("scheduled_for", { ascending: true })
+          .limit(1)
+          .maybeSingle();
+        if (pendingPeriodic?.id) {
+          await supabase
+            .from("catalog_snapshot_queue")
+            .update({
+              status: "done",
+              completed_snapshot_id: snap.id,
+              locked_at: null,
+              locked_by: null,
+              lease_expires_at: null,
+            })
+            .eq("id", pendingPeriodic.id)
+            .eq("status", "pending");
+        }
+      }
+    } catch (e) {
+      console.warn("[bot-ingest-song-snapshot] linked catalog sync failed:", (e as Error).message);
+    }
+  }
+
   console.log(
-    `[bot-ingest-song-snapshot] saved snapshot=${snap.id} mode=${isCatalogMode ? "catalog" : "deal"} ref=${song_id ?? effectiveCatalogTrackId} playlists=${playlists.length} total_28d=${total_plays_28d ?? "-"} bumped=${bumpedDealSong} catalog_closed=${catalogQueueClosed} next=${nextAt ?? "-"}`,
+    `[bot-ingest-song-snapshot] saved snapshot=${snap.id} mode=${isCatalogMode ? "catalog" : "deal"} ref=${song_id ?? effectiveCatalogTrackId} playlists=${playlists.length} total_28d=${total_plays_28d ?? "-"} bumped=${bumpedDealSong} catalog_closed=${catalogQueueClosed} catalog_synced=${catalogTrackSynced} next=${nextAt ?? "-"}`,
   );
 
   return jr({
@@ -421,6 +479,8 @@ Deno.serve(async (req) => {
     next_auto_collect_at: nextAt,
     deal_song_bumped: bumpedDealSong,
     catalog_queue_closed: catalogQueueClosed,
+    catalog_track_id: effectiveCatalogTrackId || null,
+    catalog_track_synced: catalogTrackSynced,
     campaign_id: collectionCampaignId,
     collection_intent: collectionIntent,
     collection_result: collectionResult,
