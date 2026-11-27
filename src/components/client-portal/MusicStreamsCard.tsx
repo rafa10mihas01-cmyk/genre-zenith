@@ -1,37 +1,37 @@
-// Card "Streams da música" — leitura direta de raw_chart_daily filtrada
-// por spotify_track_id. NÃO altera nenhum cálculo de campanha, forecast,
-// snapshot ou financeiro. É apenas leitura visual: ajuda o cliente a ver
-// como a música está performando organicamente no Top 200 BR.
+// Card "Streams da música" — usa o recorte do chart autorizado no payload
+// do portal. NÃO altera nenhum cálculo de campanha, forecast, snapshot ou
+// financeiro. É apenas leitura visual do desempenho no Top 200 BR.
 //
 // 4 colunas:
 //   Hoje · Início da campanha · Pico desde o início · Variação %
-//
-// "Início da campanha" = streams_day no chart_date mais próximo (>=) de
-// startedAt. Se a campanha começou antes do primeiro registro, usa o
-// primeiro registro disponível.
 import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Music2, TrendingDown, TrendingUp, Minus } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import type { CampaignChartData, ChartHistoryRow } from "@/hooks/useChartProjection";
 
 type Props = {
   spotifyTrackId?: string | null;
   startedAt?: string | null;
+  chartData?: CampaignChartData | null;
 };
-
-type Row = { chart_date: string; streams_day: number };
 
 function fmt(n: number): string {
   return new Intl.NumberFormat("pt-BR").format(Math.round(n));
 }
 
-export function MusicStreamsCard({ spotifyTrackId, startedAt }: Props) {
-  const [rows, setRows] = useState<Row[] | null>(null);
+export function MusicStreamsCard({ spotifyTrackId, startedAt, chartData }: Props) {
+  const [rows, setRows] = useState<ChartHistoryRow[] | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     if (!spotifyTrackId) { setRows([]); setLoading(false); return; }
+    if (chartData !== undefined) {
+      setRows(chartData?.history ?? []);
+      setLoading(false);
+      return;
+    }
     (async () => {
       setLoading(true);
       const { data } = await supabase
@@ -41,11 +41,11 @@ export function MusicStreamsCard({ spotifyTrackId, startedAt }: Props) {
         .eq("chart_name", "top200_br")
         .order("chart_date", { ascending: true });
       if (cancelled) return;
-      setRows((data as Row[]) ?? []);
+      setRows((data as ChartHistoryRow[]) ?? []);
       setLoading(false);
     })();
     return () => { cancelled = true; };
-  }, [spotifyTrackId]);
+  }, [spotifyTrackId, chartData]);
 
   if (!spotifyTrackId) return null;
   if (loading) return null;
@@ -60,7 +60,6 @@ export function MusicStreamsCard({ spotifyTrackId, startedAt }: Props) {
     if (found) startVal = found.streams_day;
   }
 
-  // Pico desde o início da campanha
   const fromIdx = startedAt
     ? Math.max(0, rows.findIndex(r => r.chart_date >= startedAt.slice(0, 10)))
     : 0;
@@ -118,4 +117,3 @@ export function MusicStreamsCard({ spotifyTrackId, startedAt }: Props) {
     </Card>
   );
 }
-

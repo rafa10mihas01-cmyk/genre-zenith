@@ -61,6 +61,7 @@ import type { CampaignHubCampaign, CampaignHubTabId, EcoAllocation } from "@/com
 import { EvolutionChart, type EvolutionSeriesPoint } from "@/components/client-portal/EvolutionChart";
 import { DeliveryForecastCard, type ForecastPayload } from "@/components/client-portal/DeliveryForecastCard";
 import { MusicStreamsCard } from "@/components/client-portal/MusicStreamsCard";
+import type { CampaignChartData } from "@/hooks/useChartProjection";
 import { GenresUsedChip, type GenreUsed } from "@/components/campanhas/GenresUsedChip";
 import { PlanHistoryTab } from "@/components/campaign-hub/tabs/PlanHistoryTab";
 import { deliveryPct } from "@/lib/campaignPct";
@@ -116,6 +117,7 @@ type SharedCampaignPlanResponse = {
   has_spotify_access?: boolean;
   collection_mode?: "bot" | "spreadsheet";
   forecast?: ForecastPayload | null;
+  chart?: CampaignChartData | null;
   genres_used?: GenreUsed[];
   organic_summary?: { total_plays?: number; by_kind?: Record<string, number> } | null;
 };
@@ -136,6 +138,7 @@ export default function PlanoCampanhaPublico() {
   const [recentUploads, setRecentUploads] = useState<SpreadsheetUpload[]>([]);
   const [collectionMode, setCollectionMode] = useState<"bot" | "spreadsheet">("bot");
   const [forecast, setForecast] = useState<ForecastPayload | null>(null);
+  const [chartData, setChartData] = useState<CampaignChartData | null>(null);
   const [genresUsed, setGenresUsed] = useState<GenreUsed[]>([]);
   const [organicSummary, setOrganicSummary] = useState<{ total_plays?: number; by_kind?: Record<string, number> } | null>(null);
   // Entregue real — fonte de verdade fn_campaign_playlist_growth (curadores + ecossistema, exclui orgânico)
@@ -294,6 +297,7 @@ export default function PlanoCampanhaPublico() {
       setRecentUploads(payload?.recent_uploads ?? []);
       setCollectionMode(payload?.collection_mode === "spreadsheet" ? "spreadsheet" : "bot");
       setForecast(payload?.forecast ?? null);
+      setChartData(payload?.chart ?? null);
       setGenresUsed(payload?.genres_used ?? []);
       setOrganicSummary(payload?.organic_summary ?? null);
       setErr(null);
@@ -753,10 +757,18 @@ export default function PlanoCampanhaPublico() {
                     <MusicStreamsCard
                       spotifyTrackId={tid}
                       startedAt={forecast?.startedAt ?? (camp as any)?.started_at ?? null}
+                      chartData={chartData}
                     />
                   );
                 })()}
-                {forecast && <DeliveryForecastCard forecast={forecast} organicSummary={organicSummary} spotifyTrackId={snapshot?.music?.spotifyTrackId ?? (camp as any)?.spotify_track_id ?? null} />}
+                {forecast && (
+                  <DeliveryForecastCard
+                    forecast={forecast}
+                    organicSummary={organicSummary}
+                    spotifyTrackId={snapshot?.music?.spotifyTrackId ?? (camp as any)?.spotify_track_id ?? null}
+                    chartData={chartData}
+                  />
+                )}
                 {isApproved && evolutionSeries.length > 1 && (
                   <EvolutionChart
                     series={evolutionSeries}

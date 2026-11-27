@@ -312,6 +312,59 @@ Deno.serve(async (req) => {
     }
   } catch (_) { /* forecast é opcional — não bloqueia a resposta */ }
 
+  // Recorte do Top 200 autorizado pelo token da campanha. O portal não lê
+  // raw_chart_daily anonimamente: recebe apenas o histórico da própria música
+  // e o benchmark público necessário para os gráficos já existentes.
+  let chart: {
+    history: Array<{ chart_date: string; streams_day: number }>;
+    latest_date: string | null;
+    current_position: number | null;
+    benchmark: Array<{ position: number; streams_day: number }>;
+  } | null = null;
+  try {
+    const chartTrackId = campRaw.spotify_track_id
+      ?? (campRaw.simulation_snapshot as any)?.music?.spotifyTrackId;
+    if (chartTrackId) {
+      const [{ data: historyRows }, { data: latestRow }] = await Promise.all([
+        supabase
+          .from("raw_chart_daily")
+          .select("chart_date, streams_day, position")
+          .eq("chart_name", "top200_br")
+          .eq("spotify_track_id", chartTrackId)
+          .order("chart_date", { ascending: true }),
+        supabase
+          .from("raw_chart_daily")
+          .select("chart_date")
+          .eq("chart_name", "top200_br")
+          .order("chart_date", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
+      const latestDate = (latestRow as any)?.chart_date ?? null;
+      const { data: benchmarkRows } = latestDate
+        ? await supabase
+          .from("raw_chart_daily")
+          .select("position, streams_day")
+          .eq("chart_name", "top200_br")
+          .eq("chart_date", latestDate)
+          .order("position", { ascending: true })
+        : { data: [] as any[] };
+      const current = (historyRows ?? []).find((r: any) => r.chart_date === latestDate);
+      chart = {
+        history: (historyRows ?? []).map((r: any) => ({
+          chart_date: r.chart_date,
+          streams_day: Number(r.streams_day ?? 0),
+        })),
+        latest_date: latestDate,
+        current_position: current?.position == null ? null : Number(current.position),
+        benchmark: (benchmarkRows ?? []).map((r: any) => ({
+          position: Number(r.position),
+          streams_day: Number(r.streams_day ?? 0),
+        })),
+      };
+    }
+  } catch (_) { /* chart é opcional — não bloqueia a resposta */ }
+
   // Genres used: agrega gêneros vindos por afinidade (top 3 por score).
   // Se nenhuma alloc tem genre_source='affinity', devolve [] (cliente esconde o chip).
   let genresUsed: Array<{ name: string; score: number }> = [];
@@ -398,6 +451,7 @@ Deno.serve(async (req) => {
     recent_uploads: recentUploads,
     collection_mode: collectionMode,
     forecast,
+    chart,
     genres_used: genresUsed,
     organic_summary: organicSummary,
     // compat: até o portal antigo migrar

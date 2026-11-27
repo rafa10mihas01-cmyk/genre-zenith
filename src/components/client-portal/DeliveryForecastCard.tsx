@@ -17,19 +17,31 @@ import {
   ResponsiveContainer, Tooltip as ReTooltip, XAxis, YAxis,
 } from "recharts";
 import { recomputeCurva } from "@/lib/campaignEngine";
-import { useChartProjection } from "@/hooks/useChartProjection";
+import { useChartProjection, type CampaignChartData } from "@/hooks/useChartProjection";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { supabase } from "@/integrations/supabase/client";
 
 // Hook: streams_day REAIS da música (raw_chart_daily) entre startedAt e hoje.
 // Retorna Map<YYYY-MM-DD, streams_day>. Vazio quando faltar trackId/startedAt.
-function useRealTrackStreams(spotifyTrackId?: string | null, startedAt?: string | null) {
+function useRealTrackStreams(
+  spotifyTrackId?: string | null,
+  startedAt?: string | null,
+  chartData?: CampaignChartData | null,
+) {
   const [map, setMap] = useState<Map<string, number>>(new Map());
   useEffect(() => {
     let cancel = false;
     if (!spotifyTrackId || !startedAt) { setMap(new Map()); return; }
+    const startDate = startedAt.slice(0, 10);
+    if (chartData !== undefined) {
+      setMap(new Map(
+        (chartData?.history ?? [])
+          .filter((r) => r.chart_date >= startDate)
+          .map((r): [string, number] => [r.chart_date, r.streams_day]),
+      ));
+      return;
+    }
     (async () => {
-      const startDate = startedAt.slice(0, 10);
       const { data } = await supabase
         .from("raw_chart_daily")
         .select("chart_date,streams_day")
@@ -45,7 +57,7 @@ function useRealTrackStreams(spotifyTrackId?: string | null, startedAt?: string 
       setMap(m);
     })();
     return () => { cancel = true; };
-  }, [spotifyTrackId, startedAt]);
+  }, [spotifyTrackId, startedAt, chartData]);
   return map;
 }
 
@@ -79,7 +91,12 @@ export type OrganicSummary = {
   by_kind?: Record<string, number>;
 };
 
-type Props = { forecast: ForecastPayload; organicSummary?: OrganicSummary | null; spotifyTrackId?: string | null };
+type Props = {
+  forecast: ForecastPayload;
+  organicSummary?: OrganicSummary | null;
+  spotifyTrackId?: string | null;
+  chartData?: CampaignChartData | null;
+};
 
 
 function formatPlays(n: number): string {
@@ -99,7 +116,7 @@ const S = (t: number) => {
   return c * c * (3 - 2 * c);
 };
 
-export function DeliveryForecastCard({ forecast, organicSummary, spotifyTrackId }: Props) {
+export function DeliveryForecastCard({ forecast, organicSummary, spotifyTrackId, chartData }: Props) {
   const {
     curve, top200Position, top200StreamsDay, baselineStreamsDay, goalPlays,
   } = forecast;
@@ -110,7 +127,7 @@ export function DeliveryForecastCard({ forecast, organicSummary, spotifyTrackId 
 
   // Streams REAIS da música (raw_chart_daily) entre o início da campanha e hoje.
   // Usados pra desenhar o trecho passado da linha sólida com a verdade do chart.
-  const realStreamsMap = useRealTrackStreams(spotifyTrackId ?? null, forecast.startedAt ?? null);
+  const realStreamsMap = useRealTrackStreams(spotifyTrackId ?? null, forecast.startedAt ?? null, chartData);
 
 
   const data = useMemo(() => {
@@ -233,7 +250,7 @@ export function DeliveryForecastCard({ forecast, organicSummary, spotifyTrackId 
     return { points, markDay, markValue, baseline, target, peakValue, deliveryTotal, todayDay, todayMarkValue };
   }, [curve, top200StreamsDay, baselineStreamsDay, showOrganic, organicTotal, goalPlays, forecast.totalDays, forecast.startedAt, realStreamsMap]);
   // Projeção de posição no chart (puramente ilustrativa, não afeta a curva).
-  const projection = useChartProjection(spotifyTrackId ?? null, data?.peakValue ?? null);
+  const projection = useChartProjection(spotifyTrackId ?? null, data?.peakValue ?? null, chartData);
 
   if (!data) return null;
 
