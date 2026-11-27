@@ -12129,10 +12129,12 @@ export type Database = {
       }
       song_snapshot_playlists: {
         Row: {
+          added_at: string | null
           created_at: string
           id: string
           name: string
           owner: string | null
+          plays_12m: number | null
           plays_7d: number | null
           position: number | null
           snapshot_id: string
@@ -12140,10 +12142,12 @@ export type Database = {
           spotify_url: string | null
         }
         Insert: {
+          added_at?: string | null
           created_at?: string
           id?: string
           name: string
           owner?: string | null
+          plays_12m?: number | null
           plays_7d?: number | null
           position?: number | null
           snapshot_id: string
@@ -12151,10 +12155,12 @@ export type Database = {
           spotify_url?: string | null
         }
         Update: {
+          added_at?: string | null
           created_at?: string
           id?: string
           name?: string
           owner?: string | null
+          plays_12m?: number | null
           plays_7d?: number | null
           position?: number | null
           snapshot_id?: string

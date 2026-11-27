@@ -17,7 +17,7 @@
 //   "screenshot_url": "string",
 //   "print_urls": ["string"],
 //   "playlists": [
-//     { "spotify_playlist_id": "string|null", "name": "string", "owner": "string|null", "plays_7d": number }
+//     { "spotify_playlist_id": "string|null", "name": "string", "owner": "string|null", "plays_7d": number, "plays_12m"?: number, "added_at"?: "YYYY-MM-DD" }
 //   ],
 //   "bot_metadata": { ... } (opcional)
 // }
@@ -250,6 +250,8 @@ Deno.serve(async (req) => {
       name: String(p.name).trim(),
       owner: p.owner ?? null,
       plays_7d: toInt(p.plays_7d),
+      plays_12m: toInt(p.plays_12m),
+      added_at: /^\d{4}-\d{2}-\d{2}$/.test(String(p.added_at ?? "")) ? p.added_at : null,
       position: idx,
     }));
     const { error: rowsErr } = await supabase

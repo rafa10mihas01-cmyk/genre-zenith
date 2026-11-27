@@ -64,6 +64,13 @@
       "when": 1795815965252,
       "tag": "0008_link_campaign_snapshots_to_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795822563787,
+      "tag": "0009_add_playlist_12m_plays",
+      "breakpoints": true
     }
   ]
 }
