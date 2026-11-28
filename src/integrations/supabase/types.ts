@@ -7309,6 +7309,95 @@ export type Database = {
         }
         Relationships: []
       }
+      historical_closures: {
+        Row: {
+          catalog_track_id: string | null
+          created_at: string
+          days: number
+          end_date: string
+          estimated_playlist_streams: number | null
+          generated_by: string | null
+          id: string
+          method_version: number
+          playlists_estimated: number
+          playlists_observed: number
+          record_type: string
+          report: Json
+          source_fingerprint: string
+          spotify_track_id: string
+          start_date: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          catalog_track_id?: string | null
+          created_at?: string
+          days: number
+          end_date: string
+          estimated_playlist_streams?: number | null
+          generated_by?: string | null
+          id?: string
+          method_version?: number
+          playlists_estimated?: number
+          playlists_observed?: number
+          record_type?: string
+          report?: Json
+          source_fingerprint: string
+          spotify_track_id: string
+          start_date: string
+          status: string
+          updated_at?: string
+        }
+        Update: {
+          catalog_track_id?: string | null
+          created_at?: string
+          days?: number
+          end_date?: string
+          estimated_playlist_streams?: number | null
+          generated_by?: string | null
+          id?: string
+          method_version?: number
+          playlists_estimated?: number
+          playlists_observed?: number
+          record_type?: string
+          report?: Json
+          source_fingerprint?: string
+          spotify_track_id?: string
+          start_date?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "historical_closures_catalog_track_id_fkey"
+            columns: ["catalog_track_id"]
+            isOneToOne: false
+            referencedRelation: "catalog_tracks"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "historical_closures_catalog_track_id_fkey"
+            columns: ["catalog_track_id"]
+            isOneToOne: false
+            referencedRelation: "v_catalog_track_distribution_stats"
+            referencedColumns: ["catalog_track_id"]
+          },
+          {
+            foreignKeyName: "historical_closures_catalog_track_id_fkey"
+            columns: ["catalog_track_id"]
+            isOneToOne: false
+            referencedRelation: "v_catalog_track_performance"
+            referencedColumns: ["catalog_track_id"]
+          },
+          {
+            foreignKeyName: "historical_closures_catalog_track_id_fkey"
+            columns: ["catalog_track_id"]
+            isOneToOne: false
+            referencedRelation: "v_catalog_track_telemetry"
+            referencedColumns: ["catalog_track_id"]
+          },
+        ]
+      }
       label_spreadsheet_reminders: {
         Row: {
           created_at: string

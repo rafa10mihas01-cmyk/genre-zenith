@@ -23,6 +23,7 @@
 // }
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { refreshExistingHistoricalClosures } from "../_shared/historical-closure-store.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -466,6 +467,14 @@ Deno.serve(async (req) => {
     } catch (e) {
       console.warn("[bot-ingest-song-snapshot] linked catalog sync failed:", (e as Error).message);
     }
+  }
+
+  // Separate management estimate only; never writes measured snapshots/delivery.
+  // Existing pending closures are completed as the normal collector brings data.
+  try {
+    await refreshExistingHistoricalClosures(supabase, effectiveSpotifySongId || null);
+  } catch (e) {
+    console.warn('[bot-ingest-song-snapshot] historical closure refresh failed:', (e as Error).message);
   }
 
   console.log(

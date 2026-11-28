@@ -77,6 +77,24 @@ type Attribution = {
 type QueueRow = { status: string; scheduled_for: string; attempts: number; max_attempts: number; last_error: string | null; locked_at: string | null };
 type Snapshot = { id: string; captured_at: string; total_plays_28d: number | null; processing_error: string | null };
 type Batch = { id: string; created_at: string; total_eligible_playlists: number; skipped_already_present: number; skipped_no_capacity: number; placements_created: number };
+type HistoricalPlaylist = {
+  key: string; name: string; status: string; identity: string;
+  estimated_streams_in_period: number | null; current_plays_12m: number | null;
+  delta_window_7d: number | null; method: string; warnings: string[];
+};
+type HistoricalRecord = {
+  status: string; estimated_playlist_streams: number | null; playlists_estimated: number; playlists_observed: number;
+  updated_at: string; report: { baseline_at: string | null; current_captured_at: string | null; reference_after_period?: boolean; playlists: HistoricalPlaylist[] };
+};
+const closureLabels: Record<string, string> = {
+  aguardando_coleta: 'Aguardando coleta', sem_referencia: 'Sem referência suficiente',
+  estimado: 'Estimado', estimado_incompleto: 'Estimado · cobertura parcial',
+};
+const playlistClosureLabels: Record<string, string> = {
+  antiga_presente: 'Antiga · presente', antiga_nao_observada_agora: 'Antiga · não observada agora',
+  nova_por_data_adicao: 'Nova · data de adição', primeira_observacao_sem_data_comprovada: 'Primeira observação',
+  nova_apos_periodo: 'Adição posterior ao período',
+};
 
 const fmt = (n: number | null | undefined) => (typeof n === "number" ? n.toLocaleString("pt-BR") : "—");
 const rel = (iso: string | null | undefined) => {
@@ -502,8 +520,35 @@ function DesktopPlacementsGroups({ placements }: { placements: Placement[] }) {
 
 export default function CatalogoMusicaDetalhe() {
   const { id = "" } = useParams<{ id: string }>();
+  const [closureOpen, setClosureOpen] = useState(false);
+  const [closureRefreshing, setClosureRefreshing] = useState(false);
+  const [closureError, setClosureError] = useState<string | null>(null);
   
   const q = useQuery({ queryKey: ["catalog", "detail", id], queryFn: () => fetchDetail(id), enabled: !!id, refetchInterval: 30_000 });
+  const closure = useQuery({
+    queryKey: ['historical-closure', q.data?.track?.spotify_track_id, '2026-07-28', '2026-11-27'],
+    enabled: !!q.data?.track?.spotify_track_id,
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const spotifyId = q.data?.track?.spotify_track_id;
+      if (!spotifyId) return null;
+      const { data, error } = await supabase.from('historical_closures')
+        .select('status,estimated_playlist_streams,playlists_estimated,playlists_observed,updated_at,report')
+        .eq('spotify_track_id', spotifyId).eq('start_date', '2026-07-28').eq('end_date', '2026-11-27').maybeSingle();
+      if (error) throw error;
+      return data as unknown as HistoricalRecord | null;
+    },
+  });
+  const refreshClosure = async () => {
+    if (!id || closureRefreshing) return;
+    setClosureRefreshing(true); setClosureError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke('historical-closure', { body: { catalog_track_id: id } });
+      if (error || data?.failures?.length || !data?.processed) throw new Error('refresh_failed');
+      await closure.refetch();
+    } catch { setClosureError('Não foi possível atualizar o fechamento. Os números medidos não foram alterados.'); }
+    finally { setClosureRefreshing(false); }
+  };
 
   const placementsByStatus = useMemo(() => {
     const m: Record<string, number> = { active: 0, pending: 0, processing: 0, retry: 0, failed: 0, removed: 0 };
@@ -762,6 +807,52 @@ export default function CatalogoMusicaDetalhe() {
             <div className="text-xs text-muted-foreground">{snapshots.length} coletas</div>
           </div>
           <Sparkline points={snapshots} />
+        </section>
+
+        <section className="border-y border-border py-5 space-y-4" aria-label="Fechamento histórico estimado">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold text-foreground flex items-center gap-2"><History className="h-4 w-4" /> Fechamento histórico <Badge variant="outline">Estimado</Badge></h3>
+              <p className="text-xs text-muted-foreground">28/07/2026 → 27/11/2026 · 122 dias</p>
+            </div>
+            <Button variant="outline" size="sm" onClick={refreshClosure} disabled={closureRefreshing}>
+              <RefreshCw className={cn('mr-2 h-3.5 w-3.5', closureRefreshing && 'animate-spin motion-reduce:animate-none')} />
+              {closureRefreshing ? 'Atualizando' : 'Atualizar fechamento'}
+            </Button>
+          </div>
+          {(closureError || closure.isError) && <p role="alert" className="text-sm text-destructive">{closureError ?? 'Não foi possível ler o fechamento histórico.'}</p>}
+          {closure.isLoading ? <Skeleton className="h-14 w-full" /> : closure.data ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div><p className="text-xs text-muted-foreground">Subtotal estimado em playlists</p><p className="text-2xl font-semibold tabular-nums text-foreground">{fmt(closure.data.estimated_playlist_streams)}</p></div>
+                <div><p className="text-xs text-muted-foreground">Playlists com estimativa / observadas</p><p className="text-lg font-medium tabular-nums text-foreground">{closure.data.playlists_estimated} / {closure.data.playlists_observed}</p></div>
+                <div><p className="text-xs text-muted-foreground">Situação</p><p className="text-sm text-foreground">{closureLabels[closure.data.status] ?? closure.data.status}</p><p className="text-xs text-muted-foreground">Confiança baixa</p></div>
+              </div>
+              <p className="text-xs text-muted-foreground">Estimativa gerencial; não é o total da música nem entrega comprovada. Não soma aos plays medidos.</p>
+              <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
+                <span>Baseline original: {closure.data.report.baseline_at ? new Date(closure.data.report.baseline_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : 'Não disponível'}</span>
+                <span>Referência: {closure.data.report.current_captured_at ? new Date(closure.data.report.current_captured_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : 'Aguardando coleta'}</span>
+              </div>
+              {closure.data.report.reference_after_period && <p className="text-xs text-muted-foreground">Referência posterior usada apenas na estimativa retroativa; o período continua encerrado em 27/11.</p>}
+              {closure.data.report.playlists?.length > 0 && (
+                <>
+                  <Button variant="ghost" size="sm" onClick={() => setClosureOpen(!closureOpen)} aria-expanded={closureOpen}>
+                    <ChevronDown className={cn('mr-2 h-4 w-4 transition-transform motion-reduce:transition-none', closureOpen && 'rotate-180')} /> Playlists do fechamento
+                  </Button>
+                  {closureOpen && <div className="overflow-x-auto"><table className="w-full text-sm">
+                    <thead><tr className="border-b border-border text-xs text-muted-foreground"><th className="text-left py-3 pr-4">Playlist</th><th className="text-left py-3 pr-4">Situação</th><th className="text-right py-3 pr-4 whitespace-nowrap">Estimativa · 122 dias</th><th className="text-right py-3 pr-4 whitespace-nowrap">12 meses observados</th><th className="text-left py-3">Ressalvas</th></tr></thead>
+                    <tbody>{closure.data.report.playlists.map(p => <tr key={p.key} className="border-b border-border last:border-0">
+                      <td className="py-3 pr-4 min-w-[180px] max-w-[280px] break-words">{p.name}</td>
+                      <td className="py-3 pr-4 text-xs text-muted-foreground min-w-[150px]">{playlistClosureLabels[p.status] ?? p.status}</td>
+                      <td className="py-3 pr-4 text-right tabular-nums">{fmt(p.estimated_streams_in_period)}</td>
+                      <td className="py-3 pr-4 text-right tabular-nums">{fmt(p.current_plays_12m)}</td>
+                      <td className="py-3 text-xs text-muted-foreground min-w-[240px]">{p.warnings.join(' ')}</td>
+                    </tr>)}</tbody>
+                  </table></div>}
+                </>
+              )}
+            </>
+          ) : <p className="text-sm text-muted-foreground">Fechamento ainda não registrado para esta música.</p>}
         </section>
 
         {/* RESUMO + INTELIGÊNCIA — sobe antes das tabelas técnicas para responder a pergunta "como essa música está?" em <10s */}

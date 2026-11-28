@@ -6,3 +6,6 @@
 - [x] Restringir a leitura anônima de `raw_chart_daily`, preservando os gráficos do portal pelo acesso validado da campanha.
 - [x] Vincular coletas de Campanha ao Catálogo pela mesma faixa Spotify, atualizando telemetria e agenda sem recalcular a baseline.
 - [x] Preparar e validar processo de fechamento histórico estimado de 28/07/2026 a 27/11/2026 (122 dias): primeira versão em relatório separado para 74 músicas já coletadas, sem alterar baseline ou coletas futuras.
+- [x] Completar o inventário do fechamento de 122 dias: 884 registros separados no Nexa, cálculo único e visualização no detalhe da música, sem alterar o histórico medido.
+- [x] Conferir continuidade da coleta normal: sessão online, coletas recebidas e fechamentos atualizados automaticamente; nenhuma música bloqueada foi reativada.
+- [ ] Finalizar estimativas das músicas ainda sem referência final — dependem das coletas reais da VPS; pendências já registradas e atualização automática validada.

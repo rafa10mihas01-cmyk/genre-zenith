@@ -77,4 +77,31 @@ describe('fechamento histórico estimado', () => {
     const t = track(); if (t.current) t.current.captured_at = '2026-11-26T12:00:00Z';
     expect(close(t).tracks[0].status).toBe('aguardando_coleta');
   });
+  it('usa referência posterior só como estimativa sem ampliar os 122 dias', () => {
+    const t = track(); if (t.current) t.current.captured_at = '2026-11-29T12:00:00Z';
+    const result = close(t);
+    expect(result.days).toBe(122);
+    expect(result.tracks[0].reference_after_period).toBe(true);
+    expect(result.tracks[0].playlists[0].exact_streams_in_period).toBeNull();
+    expect(result.tracks[0].playlists[0].current_captured_at).toBe('2026-11-29T12:00:00Z');
+  });
+  it('não aplica teto anual se a janela posterior já não cobre julho de 2026', () => {
+    const t = track(p(700), p(1400, { plays_12m: 1 }));
+    if (t.current) t.current.captured_at = '2027-11-29T12:00:00Z';
+    const row = close(t).tracks[0].playlists[0];
+    expect(row.estimated_streams_in_period).toBeGreaterThan(1);
+  });
+  it('registra música sem referências como pendente, sem estimativa zero', () => {
+    const t = track(); t.history = []; t.current = null;
+    const result = close(t).tracks[0];
+    expect(result.status).toBe('aguardando_coleta');
+    expect(result.estimated_playlist_streams).toBeNull();
+  });
+  it('não atribui aos 122 dias uma playlist adicionada só depois de 27/11', () => {
+    const t = track(); t.history = [];
+    if (t.current) { t.current.captured_at = '2026-11-29T12:00:00Z'; t.current.playlists = [p(700, { added_at: '2026-11-28', plays_12m: 1000 })]; }
+    const row = close(t).tracks[0].playlists[0];
+    expect(row.status).toBe('nova_apos_periodo');
+    expect(row.estimated_streams_in_period).toBeNull();
+  });
 });

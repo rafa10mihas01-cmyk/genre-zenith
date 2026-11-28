@@ -2,9 +2,19 @@
 
 ## Escopo
 
-Fechar gerencialmente 28/07/2026 → 27/11/2026 (122 dias), sem transformar estimativas em observações reais. Implementação independente em `scripts/historical-closure.ts`, validada por testes em `src/test/historical-closure.test.ts`.
+Fechar gerencialmente 28/07/2026 → 27/11/2026 (122 dias), sem transformar estimativas em observações reais. Cálculo único em `supabase/functions/_shared/historical-closure.ts`, reexportado por `scripts/historical-closure.ts` e validado por `src/test/historical-closure.test.ts`.
 
-Os relatórios de encerramento de Deals/Campanhas já existentes representam encerramento operacional, não reconstrução de um intervalo sem observações. Reutilizar `song_snapshots` e `song_snapshot_playlists` como leituras e produzir relatório independente; não criar tabela, RPC, bucket, serviço nem cálculo duplicado de delivery. A RPC oficial de delivery de campanhas permanece intocada.
+Os relatórios de encerramento de Deals/Campanhas já existentes representam encerramento operacional, não reconstrução de um intervalo sem observações. Não existe registro equivalente de estimativas históricas nas tabelas/relatórios consultados do Nexa; `historical_closures` armazena exclusivamente esse novo conceito, fora de snapshots e delivery. Reutilizar `song_snapshots` e `song_snapshot_playlists` como leituras. Não criar bucket, cron, worker ou cálculo duplicado de delivery. A RPC oficial de delivery de campanhas permanece intocada.
+
+## Registro separado no Nexa
+
+- `historical-closure` exige o guard existente `requireTeamAccess` e atualiza lotes de até 25 músicas do Catálogo ativo ou uma música selecionada.
+- Um registro por Spotify ID/período, com relatório, método, fontes, pendências e fingerprint; reprocessar as mesmas fontes não duplica valores.
+- Somente equipe autenticada lê os registros; gravação somente interna. O navegador não pode inserir estimativas próprias.
+- O detalhe da música exibe um bloco separado, sem somar o subtotal estimado aos KPIs medidos.
+- O ingest normal, após sucesso completo, atualiza apenas fechamentos que já existem. Falha dessa atualização não transforma a ingestão medida em falha; não altera suas filas nem snapshots.
+- Referência coletada depois de 27/11 só serve como referência retroativa estimada, com data real e ressalva. Não amplia o período nem finge observação em 27/11. Teto anual somente se a janela observada realmente cobre o intervalo.
+- Atualização otimista por fingerprint não substitui uma referência mais nova por uma antiga em corrida entre ingestão e lote.
 
 ## Entrada
 
@@ -15,7 +25,7 @@ Consulta reproduzível: `scripts/historical-closure-input.sql`. O valor JSON de 
 - Consultar todos os snapshots históricos pelo Spotify ID, mesmo sem vínculo com `catalog_track_id`.
 - Selecionar a última leitura válida em 28/07 ou anterior; registrar sua data real, sem fingir que foi capturada em 28/07.
 - Entre as datas, usar a última coleta válida por dia. Evitar somar janelas sobrepostas ou cópias de coletas em Deals distintos.
-- Na data final, usar a última coleta válida da música; nunca juntar playlists de snapshots diferentes para fabricar uma única fotografia atual.
+- Na data final ou depois, usar a última coleta válida da música e guardar sua data real; nunca juntar playlists de snapshots diferentes para fabricar uma única fotografia atual.
 - Excluir `processing_error` apenas do cálculo, sem editar ou apagar o snapshot original.
 - Campos opcionais `plays_12m`/`added_at` ausentes continuam nulos, nunca zero.
 - Incluir músicas sem coleta atual com `current: null` quando houver inventário completo; ficam pendentes, sem estimativa. A primeira execução real usa somente músicas já coletadas em 27/11 e declara essa cobertura.
@@ -41,7 +51,7 @@ As faixas de cenário não são intervalos estatísticos; a natureza de todas as
 
 - 122 dias conforme datas confirmadas.
 - Baseline de 11/07/2026 da Ai Ai Que Legal 2 permanece com mesmo ID, data e valor.
-- Nenhum INSERT/UPDATE/DELETE, alteração de fila, pausa de serviço ou chamada de ingestão.
+- INSERT/UPDATE somente em `historical_closures`; nenhuma alteração de fila, baseline, coleta medida ou pausa de serviço.
 - Comparações de 7 dias e 12 meses separadas de entrega no intervalo.
 - Repetições de snapshots não duplicam subtotais; nomes ambíguos não são casados automaticamente.
 - Resultados fora das tabelas canônicas e dos KPIs operacionais; acompanhamento futuro intacto.
