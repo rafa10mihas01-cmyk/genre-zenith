@@ -13,6 +13,7 @@ import {
   acquirePlaylistLock, finishPlaylistOperation, formatPlaylistError, releasePlaylistLock,
 } from "../_shared/playlist-lock.ts";
 import { computeIdentityHash } from "../_shared/track-matching.ts";
+import { getProtectedTracksForPlaylist } from "../_shared/protected-tracks.ts";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const jr = (p: unknown, status = 200) =>
@@ -88,7 +89,9 @@ async function handleNext(skip: string[]) {
   const lock = await acquirePlaylistLock(sb, pl.id, "AUTO_SYNC", null);
   if (!lock.ok) return jr({ ok: false, error: "playlist_locked", playlist_id: pl.id }, 423);
   try {
-    const tracks = await readAndStore(pl, await tokenFor(pl));
+    const stored = await readAndStore(pl, await tokenFor(pl));
+    const prot = new Set((await getProtectedTracksForPlaylist(sb, { managed_playlist_id: pl.id })).map((t) => t.spotify_track_id));
+    const tracks = stored.map((t) => ({ ...t, is_campaign: prot.has(t.spotify_track_id as string) }));
     await finishPlaylistOperation(sb, lock, { status: "success", tracks_after: tracks.length });
     return jr({
       ok: true,
@@ -155,6 +158,9 @@ async function handleBuild(b: { request_id: string; playlist_id: string; track_i
   let http = 200;
   try {
     const token = await tokenFor(pl);
+    const prot = await getProtectedTracksForPlaylist(sb, { managed_playlist_id: pl.id });
+    const missing = prot.map((t) => t.spotify_track_id).filter((id) => !b.track_ids.includes(id));
+    if (missing.length) throw Object.assign(new Error(`campaign_tracks_missing: ${missing.join(",")}`), { reject: true });
     const refs = await listPlaylistTrackRefs(pl.spotify_playlist_id, token);
     const before = refs.length;
     const uniq = [...new Set(refs.map((r) => r.uri))];
