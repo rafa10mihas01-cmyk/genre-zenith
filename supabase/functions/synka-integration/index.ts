@@ -238,7 +238,7 @@ async function handleTarget(b: TargetReq) {
     return jr(result, http);
   };
   const reject = (error: string, http = 409) => finish("rejected", { ok: false, request_id: b.request_id, error }, http);
-  if (pl.playlist_type === "CAMPAIGN") return reject("campaign_playlist");
+  if (pl.playlist_type === "CAMPAIGN" && b.action !== "insert_target") return reject("campaign_playlist");
   if (pl.archived_at) return reject("playlist_not_eligible");
 
   const lock = await acquirePlaylistLock(sb, pl.id, "MAINTENANCE", null);
