@@ -52,9 +52,13 @@ async function readAndStore(pl: any, token: string) {
     artist_name: t.artists || null, album_cover: t.album_cover, position: t.position - 1,
     added_at: t.added_at, duration_ms: t.duration_ms, isrc: t.isrc,
   }));
-  await sb.from("managed_playlist_tracks").delete().eq("playlist_id", pl.id);
-  for (let i = 0; i < rows.length; i += 500) {
-    const { error } = await sb.from("managed_playlist_tracks").insert(rows.slice(i, i + 500));
+  // A tabela aceita uma linha por faixa; repetições ficam só na resposta.
+  const seen = new Set<string>();
+  const stored = rows.filter((r) => !seen.has(r.spotify_track_id) && seen.add(r.spotify_track_id));
+  const { error: delErr } = await sb.from("managed_playlist_tracks").delete().eq("playlist_id", pl.id);
+  if (delErr) throw new Error(`delete: ${delErr.message}`);
+  for (let i = 0; i < stored.length; i += 500) {
+    const { error } = await sb.from("managed_playlist_tracks").insert(stored.slice(i, i + 500));
     if (error) throw new Error(`insert: ${error.message}`);
   }
   const hash = await computeIdentityHash(rows.map((r) => ({ isrc: r.isrc, spotify_track_id: r.spotify_track_id as string })));
