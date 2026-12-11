@@ -59,7 +59,9 @@ async function syncOne(sb: any, _token: string, pl: { id: string; spotify_playli
         added_at: t.added_at,
         duration_ms: t.duration_ms,
         isrc: t.isrc,
-      }));
+      }))
+      // Uma linha por faixa (índice único playlist+faixa); mantém a 1ª posição.
+      .filter((r, i, all) => all.findIndex((x) => x.spotify_track_id === r.spotify_track_id) === i);
 
     await sb.from("managed_playlist_tracks").delete().eq("playlist_id", pl.id);
     if (rows.length > 0) {
