@@ -1,7 +1,8 @@
 // synka-integration — entrada única para a SYNKA (sem login de equipe).
 // Auth: header x-synka-key === SYNKA_INTEGRATION_KEY.
 // POST { action: "next", skip_ids?: uuid[] }
-// POST { action: "build", request_id, playlist_id, track_ids: string[] }
+// POST { action: "build", request_id, playlist_id | spotify_playlist_id, track_ids: string[] }
+// POST { action: "insert_target" | "remove_target", request_id, spotify_playlist_id, track_id, positions: number[] }
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
@@ -27,15 +28,24 @@ function safeEq(a: string, b: string) {
 }
 
 const TRACK_ID = z.string().regex(/^[A-Za-z0-9]{22}$/);
-const Body = z.discriminatedUnion("action", [
+const Body = z.union([
   z.object({ action: z.literal("next"), skip_ids: z.array(z.string().uuid()).max(1000).optional() }),
   z.object({
     action: z.literal("build"),
     request_id: z.string().min(1).max(200),
-    playlist_id: z.string().uuid(),
+    playlist_id: z.string().uuid().optional(),
+    spotify_playlist_id: z.string().regex(/^[A-Za-z0-9]{22}$/).optional(),
     track_ids: z.array(TRACK_ID).min(1).max(10000),
-  }),
-]);
+  }).refine((b) => b.playlist_id || b.spotify_playlist_id, { message: "playlist_id or spotify_playlist_id required", path: ["playlist_id"] }),
+  ...(["insert_target", "remove_target"] as const).map((a) => z.object({
+    action: z.literal(a),
+    request_id: z.string().min(1).max(200),
+    spotify_playlist_id: z.string().regex(/^[A-Za-z0-9]{22}$/),
+    track_id: TRACK_ID,
+    positions: z.array(z.number().int().min(1)).min(1).max(50)
+      .refine((p) => new Set(p).size === p.length, "positions must be unique"),
+  })),
+] as any);
 
 async function tokenFor(pl: any) {
   return pl.owner_spotify_user_id ? (await getUserToken(pl.owner_spotify_user_id)).token : await getAppToken();
@@ -128,7 +138,23 @@ async function notify(payload: unknown) {
   }
 }
 
-async function handleBuild(b: { request_id: string; playlist_id: string; track_ids: string[] }) {
+async function findPlaylist(b: { playlist_id?: string; spotify_playlist_id?: string }) {
+  const q = sb.from("managed_playlists").select(PL_COLS);
+  const { data } = b.playlist_id
+    ? await q.eq("id", b.playlist_id).maybeSingle()
+    : await q.eq("spotify_playlist_id", b.spotify_playlist_id!).is("archived_at", null).limit(1).maybeSingle();
+  return data as any;
+}
+
+// Posições (1-based) de cada faixa de campanha na lista atual do Spotify.
+function positionsOf(ids: (string | null)[], id: string) {
+  return ids.flatMap((x, i) => (x === id ? [i + 1] : []));
+}
+
+async function handleBuild(b: { request_id: string; playlist_id?: string; spotify_playlist_id?: string; track_ids: string[] }) {
+  const pl0 = await findPlaylist(b);
+  if (!pl0) return jr({ ok: false, request_id: b.request_id, error: "playlist_not_found" }, 404);
+  b = { ...b, playlist_id: pl0.id };
   // Idempotência: o mesmo request_id nunca grava duas vezes.
   const { error: insErr } = await sb.from("synka_build_requests")
     .insert({ request_id: b.request_id, playlist_id: b.playlist_id });
@@ -143,12 +169,8 @@ async function handleBuild(b: { request_id: string; playlist_id: string; track_i
     return jr(result, http);
   };
 
-  const { data: pl } = await sb.from("managed_playlists").select(PL_COLS).eq("id", b.playlist_id).maybeSingle();
-  if (!pl) return finish("rejected", { ok: false, error: "playlist_not_found" }, 404);
+  const pl = pl0;
   if (pl.playlist_type === "CAMPAIGN") return finish("rejected", { ok: false, error: "campaign_playlist" }, 409);
-  if ((await campaignAllocatedIds()).has(pl.id)) {
-    return finish("rejected", { ok: false, error: "playlist_has_campaign_allocation" }, 409);
-  }
   if (pl.archived_at || !pl.spotify_playlist_id) return finish("rejected", { ok: false, error: "playlist_not_eligible" }, 409);
   const spotifyUrl = pl.spotify_url ?? `https://open.spotify.com/playlist/${pl.spotify_playlist_id}`;
 
@@ -163,9 +185,12 @@ async function handleBuild(b: { request_id: string; playlist_id: string; track_i
   try {
     const token = await tokenFor(pl);
     const prot = await getProtectedTracksForPlaylist(sb, { managed_playlist_id: pl.id });
-    const missing = prot.map((t) => t.spotify_track_id).filter((id) => !b.track_ids.includes(id));
-    if (missing.length) throw Object.assign(new Error(`campaign_tracks_missing: ${missing.join(",")}`), { reject: true });
     const refs = await listPlaylistTrackRefs(pl.spotify_playlist_id, token);
+    // Faixas de campanha precisam ficar exatamente nas mesmas posições.
+    const curIds = refs.map((r) => r.id);
+    const moved = [...new Set(prot.map((t) => t.spotify_track_id))].filter((id) =>
+      positionsOf(curIds, id).join(",") !== positionsOf(b.track_ids, id).join(","));
+    if (moved.length) throw Object.assign(new Error(`campaign_tracks_moved: ${moved.join(",")}`), { reject: true });
     const before = refs.length;
     const uniq = [...new Set(refs.map((r) => r.uri))];
     if (uniq.length) await removePlaylistTracks(pl.spotify_playlist_id, uniq, token);
@@ -197,6 +222,74 @@ async function handleBuild(b: { request_id: string; playlist_id: string; track_i
   return finish(result.ok ? "success" : "failed", result, http);
 }
 
+type TargetReq = { action: "insert_target" | "remove_target"; request_id: string; spotify_playlist_id: string; track_id: string; positions: number[] };
+
+async function handleTarget(b: TargetReq) {
+  const pl = await findPlaylist(b);
+  if (!pl) return jr({ ok: false, request_id: b.request_id, error: "playlist_not_found" }, 404);
+  const { error: insErr } = await sb.from("synka_build_requests").insert({ request_id: b.request_id, playlist_id: pl.id });
+  if (insErr) {
+    const { data: prev } = await sb.from("synka_build_requests").select("*").eq("request_id", b.request_id).maybeSingle();
+    if (prev) return jr({ ...(prev.result ?? {}), ok: prev.status === "success", duplicate: true, request_id: b.request_id }, 200);
+    return jr({ ok: false, error: insErr.message }, 500);
+  }
+  const finish = async (status: string, result: unknown, http: number) => {
+    await sb.from("synka_build_requests").update({ status, result, finished_at: new Date().toISOString() }).eq("request_id", b.request_id);
+    return jr(result, http);
+  };
+  const reject = (error: string, http = 409) => finish("rejected", { ok: false, request_id: b.request_id, error }, http);
+  if (pl.playlist_type === "CAMPAIGN") return reject("campaign_playlist");
+  if (pl.archived_at) return reject("playlist_not_eligible");
+
+  const lock = await acquirePlaylistLock(sb, pl.id, "MAINTENANCE", null);
+  if (!lock.ok) {
+    await sb.from("synka_build_requests").delete().eq("request_id", b.request_id);
+    return jr({ ok: false, request_id: b.request_id, error: "playlist_locked", retry: true }, 423);
+  }
+  let result: any; let http = 200;
+  const uri = `spotify:track:${b.track_id}`;
+  const pos = [...b.positions].sort((x, y) => x - y);
+  try {
+    const token = await tokenFor(pl);
+    const refs = await listPlaylistTrackRefs(pl.spotify_playlist_id, token);
+    const ids = refs.map((r) => r.id);
+    const before = refs.length;
+    if (b.action === "insert_target") {
+      if (pos[pos.length - 1] > before + pos.length) throw Object.assign(new Error("position_out_of_range"), { reject: true });
+      // Inserção crescente: cada posição pedida vale para a lista final.
+      for (const p of pos) await addPlaylistTracks(pl.spotify_playlist_id, [uri], token, { position: p - 1 });
+    } else {
+      const prot = await getProtectedTracksForPlaylist(sb, { managed_playlist_id: pl.id });
+      if (prot.some((t) => t.spotify_track_id === b.track_id)) throw Object.assign(new Error("campaign_track"), { reject: true });
+      const occ = positionsOf(ids, b.track_id);
+      const bad = pos.filter((p) => !occ.includes(p));
+      if (bad.length) throw Object.assign(new Error(`position_mismatch: ${bad.join(",")}`), { reject: true });
+      // Spotify remove todas as ocorrências; as que ficam voltam para a posição final.
+      const keep = occ.filter((p) => !pos.includes(p)).map((p) => p - pos.filter((x) => x < p).length);
+      await removePlaylistTracks(pl.spotify_playlist_id, [uri], token);
+      for (const p of keep) await addPlaylistTracks(pl.spotify_playlist_id, [uri], token, { position: p - 1 });
+    }
+    const finalTracks = await readAndStore(pl, token);
+    const finalIds = finalTracks.map((t) => t.spotify_track_id);
+    const expected = b.action === "insert_target"
+      ? pos.every((p) => finalIds[p - 1] === b.track_id) && finalTracks.length === before + pos.length
+      : finalTracks.length === before - pos.length;
+    await finishPlaylistOperation(sb, lock, { status: "success", tracks_before: before, tracks_after: finalTracks.length, divergence_count: expected ? 0 : 1 });
+    result = { ok: true, request_id: b.request_id, action: b.action, playlist_id: pl.id, spotify_playlist_id: pl.spotify_playlist_id, matches_requested: expected, final_tracks: finalTracks };
+  } catch (e) {
+    const err = formatPlaylistError(e);
+    await finishPlaylistOperation(sb, lock, { status: "failed", error: err });
+    let finalTracks: unknown = null;
+    try { finalTracks = await readAndStore(pl, await tokenFor(pl)); } catch { /* best effort */ }
+    result = { ok: false, request_id: b.request_id, action: b.action, playlist_id: pl.id, spotify_playlist_id: pl.spotify_playlist_id, error: err, final_tracks: finalTracks };
+    http = (e as any)?.reject ? 409 : 502;
+  } finally {
+    await releasePlaylistLock(sb, lock);
+  }
+  result.callback = await notify({ event: `${b.action}_finished`, ...result });
+  return finish(result.ok ? "success" : "failed", result, http);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const expected = Deno.env.get("SYNKA_INTEGRATION_KEY") ?? "";
@@ -207,5 +300,8 @@ Deno.serve(async (req) => {
   try { raw = await req.json(); } catch { return jr({ ok: false, error: "invalid_json" }, 400); }
   const p = Body.safeParse(raw);
   if (!p.success) return jr({ ok: false, error: p.error.flatten().fieldErrors }, 400);
-  return p.data.action === "next" ? handleNext(p.data.skip_ids ?? []) : handleBuild(p.data);
+  const d: any = p.data;
+  if (d.action === "next") return handleNext(d.skip_ids ?? []);
+  if (d.action === "build") return handleBuild(d);
+  return handleTarget(d);
 });
